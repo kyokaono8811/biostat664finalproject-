@@ -464,6 +464,27 @@ Left: the hospital difference, which no split can remove. Right: the same variab
 against the other two, after stratification — note the x scale, which runs to ±0.1 instead of
 ±1.1. The hospital effect is real and large; the split added nothing.
 
+**What is balanced, and what is not.** These are two different things and it is easy to conflate
+them:
+
+| | balanced? | evidence |
+|---|---|---|
+| train vs val vs test | **yes**, by stratification | largest \|SMD\| 0.021 / 0.019 / 0.031, nothing above 0.1 |
+| set A vs set B | **no, and deliberately so** | 7 of 15 variables past \|SMD\| 0.1; MAP −0.67, DBP −0.60 |
+
+Stratifying on `site × ever-hypotensive` fixes the *proportion* of set B in each split at 49.1%
+and the event-rate mix at 54.5%. It does nothing to make set A patients resemble set B patients —
+that difference is in the data, and after the split it is still exactly as large as it was.
+
+The harmonization in 6.4 does not balance the sites either: it equalises the **value grids and
+the age range**, which removes the formatting fingerprint, not the shift. MAP is still 8 mmHg
+lower in set A afterwards.
+
+Balancing the two sites against each other would mean propensity weighting or matching, and 6.3
+is the argument against it: the domain score leaves only ~50% of patients in the overlap region,
+so the weights would be extreme, and the shift is in the outcome as well as the covariates, so
+reweighting the covariates would not remove it anyway.
+
 ### Decisions baked in
 
 - **A and B are mixed in all three splits**, as requested, but `site` travels with every batch so
@@ -508,8 +529,15 @@ Three knobs on `PhysioNetSequences`, measured on the test split:
 
 ## 4. Open items / recommendations
 
-1. **Report every metric per site.** Base rates differ 2× (29.7% vs 14.2%). AUPRC's floor *is*
-   the prevalence, so a pooled AUPRC averages two different problems. A single probability
+1. **Report every metric per site, and say why.** The sentence to include: *"the two hospitals
+   differ twofold in event rate (29.7% vs 14.2%), so precision, F1 and AUPRC are not directly
+   comparable between them; discrimination is compared with AUROC instead."* Precision is bounded
+   by the base rate, F1 inherits that through the harmonic mean, and AUPRC's floor *is* the
+   prevalence — so a pooled AUPRC averages two different problems. AUROC is the prevalence-free
+   one, and on it set B scores **higher** (0.828 vs 0.807) even though its precision, recall and
+   F1 are all lower. Choosing a separate threshold inside each hospital does not close that gap
+   (set B F1 0.483 → 0.482), which is the evidence that the difference is the base rate rather
+   than the model. A single probability
    threshold picked on pooled validation will over-alarm in A and under-alarm in B — choose the
    operating point per site, or at least show per-site calibration.
 2. **Do not rebalance to 50/50.** Keep the natural prevalence and work with the probability
