@@ -607,6 +607,24 @@ set B patient:
 patients slightly better than it ranks held-out hospital A patients, and the pooled model scores
 0.828 on set B — the same. Mixing set B into training buys nothing for set B.
 
+Running it in the other direction settles what that means. Train on set B instead, hold out set A:
+
+| trained on | evaluated on | event rate | AUPRC | AUROC |
+|---|---|---|---|---|
+| set A | held-out set A | 0.297 | 0.6267 | 0.8058 |
+| set A | set B (external) | 0.145 | 0.4789 | 0.8310 |
+| set B | held-out set B | 0.143 | 0.4625 | 0.8270 |
+| set B | set A (external) | 0.293 | 0.6290 | 0.8076 |
+
+**AUROC depends on which cohort is being scored, not on which hospital trained the model**:
+anything evaluated on set A lands near 0.807, anything evaluated on set B near 0.829, whoever
+did the training. There is no home advantage — a model trained on set B, which has half as many
+events, predicts set A exactly as well as a model trained on set A does (0.8076 against 0.8058).
+
+That also disposes of a tempting rationale for training on set A. Set A is the larger cohort and
+has twice the events, which is a reasonable reason to pick it *a priori*, but the symmetry above
+shows the choice did not matter: the direction of transfer is free either way.
+
 Two things in that table are easy to misread, so state them explicitly: the AUPRC fall from 0.632
 to 0.474 is the base rate, not the model (relative to each cohort's floor, set B is the better of
 the two), and the accuracy also being higher on set B (0.817 vs 0.725) is likewise just the base
@@ -615,6 +633,29 @@ table, and it is the one that carries the claim.**
 
 So the model generalises across hospitals without help, and the label would only make it
 hospital-specific. Left out.
+
+#### What kind of difference is it, then?
+
+Worth being precise, because "it is just the patients, not a hospital batch effect" is only half
+right and the other half is documented in sections 6.3 and 6.4 of this file.
+
+**Unambiguously hospital artifacts, and removed before modelling:** set A stores fractional ages
+where set B stores whole years (99.5% site-identifiable on that alone), set A records MAP in
+thirds where set B uses halves, and the two sites code the 90+ age group differently. None of
+that is about patients; all of it is handled by the harmonization in 6.4.
+
+**Unambiguously hospital practice, and handled by dropping the variable:** DBP is measured for
+61.6% of set A patients against 99.8% of set B. A patient does not choose whether their DBP is
+charted; that is a documentation difference, and it was the strongest site signal in the data
+(measurement-indicator SMD −1.10). Dropping SBP and DBP removes it from the feature set.
+
+**Genuinely ambiguous, and left alone:** the MAP distribution itself (77.7 vs 86.1 mmHg,
+SMD −0.67). This could be a sicker population or a different measurement protocol, and the data
+cannot separate the two — adjusting for age, sex and ICU type explains none of it (section 6.2,
+the gap actually widens slightly). What can be said is that it behaves like a population
+difference rather than an artifact: it survives harmonization, it is consistent across SBP, DBP
+and MAP together, and it does not impair transfer in either direction. For the model's purposes
+the distinction does not matter, which is why no correction is applied to it.
 
 #### SBP and DBP dropped
 

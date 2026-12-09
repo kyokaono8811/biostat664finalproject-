@@ -148,7 +148,8 @@ def make_splits(p: Patients, seed: int = SEED,
 
 
 def make_site_splits(p: Patients, seed: int = SEED,
-                     fractions: Sequence[float] = SPLIT_FRACTIONS) -> Dict[str, np.ndarray]:
+                     fractions: Sequence[float] = SPLIT_FRACTIONS,
+                     train_site: str = "A") -> Dict[str, np.ndarray]:
     """Train, validate and test inside set A only; hold all of set B as an external cohort.
 
     This is the A -> B protocol: the model never sees a set B patient during training or model
@@ -164,9 +165,9 @@ def make_site_splits(p: Patients, seed: int = SEED,
                      for v in p.vitals], dtype=np.int64)
     rng = np.random.default_rng(seed)
     out: Dict[str, list] = {"train": [], "val": [], "test": []}
-    site_a = np.flatnonzero(p.site == 0)
-    for s in np.unique(ever[site_a]):                 # stratify inside A on the label only
-        idx = site_a[ever[site_a] == s]
+    inside = np.flatnonzero(p.site == (0 if train_site == "A" else 1))
+    for s in np.unique(ever[inside]):                 # stratify inside the site on the label only
+        idx = inside[ever[inside] == s]
         idx = idx[rng.permutation(len(idx))]
         n_train = int(round(fractions[0] * len(idx)))
         n_val = int(round(fractions[1] * len(idx)))
@@ -174,7 +175,7 @@ def make_site_splits(p: Patients, seed: int = SEED,
         out["val"].append(idx[n_train:n_train + n_val])
         out["test"].append(idx[n_train + n_val:])
     splits = {k: np.sort(np.concatenate(v)) for k, v in out.items()}
-    splits["external"] = np.flatnonzero(p.site == 1)
+    splits["external"] = np.flatnonzero(p.site == (1 if train_site == "A" else 0))
     assert sorted(np.concatenate(list(splits.values())).tolist()) == list(range(len(p)))
     return splits
 
