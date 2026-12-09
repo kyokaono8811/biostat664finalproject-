@@ -625,6 +625,10 @@ That also disposes of a tempting rationale for training on set A. Set A is the l
 has twice the events, which is a reasonable reason to pick it *a priori*, but the symmetry above
 shows the choice did not matter: the direction of transfer is free either way.
 
+This is a stronger claim than the one it replaces. "We picked the better training set" rests on a
+property of set A; **"it transfers whichever hospital you train on" rests on a property of the
+task**, and it is the one that supports deploying this model somewhere neither cohort came from.
+
 Two things in that table are easy to misread, so state them explicitly: the AUPRC fall from 0.632
 to 0.474 is the base rate, not the model (relative to each cohort's floor, set B is the better of
 the two), and the accuracy also being higher on set B (0.817 vs 0.725) is likewise just the base
