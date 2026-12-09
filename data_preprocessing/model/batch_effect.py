@@ -127,20 +127,36 @@ def compare(frame: pd.DataFrame, mask_1: np.ndarray, mask_2: np.ndarray,
     return out
 
 
-def model_splits(frame: pd.DataFrame, seed: int = SEED):
-    """Reproduce the split used by physionet_data.make_splits without importing torch."""
-    site = (frame["site"].to_numpy() == "B").astype(np.int64)
-    strata = site * 2 + frame["ever_hypotensive"].to_numpy(dtype=np.int64)
+def _split_strata(strata: np.ndarray, rows: np.ndarray, seed: int):
+    """70/15/15 inside each stratum, concatenated - the shared mechanism of both schemes."""
     rng = np.random.default_rng(seed)
     out = {"train": [], "val": [], "test": []}
-    for s in np.unique(strata):
-        idx = np.flatnonzero(strata == s)
+    for s in np.unique(strata[rows]):
+        idx = rows[strata[rows] == s]
         idx = idx[rng.permutation(len(idx))]
         n_tr, n_va = int(round(0.70 * len(idx))), int(round(0.15 * len(idx)))
         out["train"].append(idx[:n_tr])
         out["val"].append(idx[n_tr:n_tr + n_va])
         out["test"].append(idx[n_tr + n_va:])
     return {k: np.sort(np.concatenate(v)) for k, v in out.items()}
+
+
+def model_splits(frame: pd.DataFrame, seed: int = SEED):
+    """Reproduce physionet_data.make_splits (pooled) without importing torch."""
+    site = (frame["site"].to_numpy() == "B").astype(np.int64)
+    strata = site * 2 + frame["ever_hypotensive"].to_numpy(dtype=np.int64)
+    return _split_strata(strata, np.arange(len(frame)), seed)
+
+
+def model_site_splits(frame: pd.DataFrame, seed: int = SEED):
+    """Reproduce physionet_data.make_site_splits: 70/15/15 inside set A, all of set B held out.
+    Stratified on ever-hypotensive, which is what site x ever-hypotensive reduces to within
+    one site."""
+    strata = frame["ever_hypotensive"].to_numpy(dtype=np.int64)
+    rows_a = np.flatnonzero(frame["site"].to_numpy() == "A")
+    splits = _split_strata(strata, rows_a, seed)
+    splits["external"] = np.flatnonzero(frame["site"].to_numpy() == "B")
+    return splits
 
 
 def main() -> None:
@@ -198,6 +214,31 @@ def main() -> None:
     print(f"\nfeatures above |SMD| {SMD_CUT} in any split: {flagged or 'none'}")
     print("\nSo the only batch effect in the modelling data is the hospital one measured above; "
           "the split itself is balanced, which is what stratifying on site and on ever-hypotensive buys.")
+
+    print("\n" + "=" * 100)
+    print("The second split (set A only, set B held out as an external cohort): is it balanced too?\n")
+    site_splits = model_site_splits(frame)
+    rows2 = []
+    for name in ("train", "val", "test"):
+        sel = np.zeros(len(frame), bool)
+        sel[site_splits[name]] = True
+        other = np.zeros(len(frame), bool)
+        other[np.concatenate([site_splits[k] for k in ("train", "val", "test") if k != name])] = True
+        rows2.append(compare(frame, sel, other, values + recording + outcome, name, "the other two")
+                     .assign(split=name).reset_index())
+    site_tbl = pd.concat(rows2).set_index(["split", "variable"])
+    site_tbl.to_csv(HERE / "batch_effect_site_splits.csv")
+    worst2 = site_tbl["smd"].abs().groupby(level="split").max()
+    print(f"{'split':10s} {'patients':>9s} {'% ever <65':>11s} {'largest |SMD| vs the other two':>31s}")
+    for name in ("train", "val", "test"):
+        idx = site_splits[name]
+        print(f"{name:10s} {len(idx):>9,} {100 * frame['ever_hypotensive'].to_numpy()[idx].mean():>10.1f}% "
+              f"{worst2[name]:>31.3f}")
+    print(f"{'external':10s} {len(site_splits['external']):>9,} "
+          f"{100 * frame['ever_hypotensive'].to_numpy()[site_splits['external']].mean():>10.1f}% "
+          f"{'(held out, not balanced against A)':>31s}")
+    flagged2 = site_tbl.index[site_tbl["smd"].abs() > SMD_CUT].tolist()
+    print(f"\nfeatures above |SMD| {SMD_CUT} in any of the three set A splits: {flagged2 or 'none'}")
     draw(site, split_tbl, splits, frame)
     print(f"\nwritten: {HERE / 'batch_effect_site.csv'}\n         {HERE / 'batch_effect_splits.csv'}"
           f"\n         {HERE / 'batch_effect.png'}")

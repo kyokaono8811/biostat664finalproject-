@@ -82,8 +82,12 @@ PRIMARY_VITALS = ["MAP", "SBP", "DBP", "HR", "Resp"]        # + ICULOS, which is
 PRIMARY_STATIC = ["Age", "Gender"]
 BACKUP_VITALS = ["O2Sat"]
 BACKUP_STATIC = ["HospAdmTime"]
+# "no_bp" drops the two other blood pressures, to ask how much of the model rests on SBP/DBP
+# rather than on MAP's own history. MAP stays: it is the outcome and its own strongest predictor.
+NO_BP_VITALS = ["MAP", "HR", "Resp"]
 FEATURE_SETS = {"primary": (PRIMARY_VITALS, PRIMARY_STATIC),
-                "all": (PRIMARY_VITALS + BACKUP_VITALS, PRIMARY_STATIC + BACKUP_STATIC)}
+                "all": (PRIMARY_VITALS + BACKUP_VITALS, PRIMARY_STATIC + BACKUP_STATIC),
+                "no_bp": (NO_BP_VITALS, PRIMARY_STATIC)}
 
 
 # --------------------------------------------------------------------------------------- loading
@@ -140,6 +144,38 @@ def make_splits(p: Patients, seed: int = SEED,
     splits = {k: np.sort(np.concatenate(v)) for k, v in out.items()}
     seen = np.concatenate(list(splits.values()))
     assert len(seen) == len(p) and len(np.unique(seen)) == len(p), "splits must partition patients"
+    return splits
+
+
+def make_site_splits(p: Patients, seed: int = SEED,
+                     fractions: Sequence[float] = SPLIT_FRACTIONS) -> Dict[str, np.ndarray]:
+    """Train, validate and test inside set A only; hold all of set B as an external cohort.
+
+    This is the A -> B protocol: the model never sees a set B patient during training or model
+    selection, so the drop from `test` (held-out set A) to `external` (all of set B) is the cost
+    of the hospital shift. Stratification matches the pooled split: there it is
+    `site x ever-hypotensive`, and with every patient drawn from one site that reduces to
+    `ever-hypotensive`, which is what is used here. Same 70/15/15, same seed. Note what else changes with it - training is on roughly half as many
+    patients as the pooled split, so part of any drop is less data rather than the shift itself;
+    the held-out set A test set is the control for that.
+    """
+    target = p.vital_names.index(TARGET)
+    ever = np.array([np.nanmin(v[:, target]) < THRESHOLD if np.isfinite(v[:, target]).any() else False
+                     for v in p.vitals], dtype=np.int64)
+    rng = np.random.default_rng(seed)
+    out: Dict[str, list] = {"train": [], "val": [], "test": []}
+    site_a = np.flatnonzero(p.site == 0)
+    for s in np.unique(ever[site_a]):                 # stratify inside A on the label only
+        idx = site_a[ever[site_a] == s]
+        idx = idx[rng.permutation(len(idx))]
+        n_train = int(round(fractions[0] * len(idx)))
+        n_val = int(round(fractions[1] * len(idx)))
+        out["train"].append(idx[:n_train])
+        out["val"].append(idx[n_train:n_train + n_val])
+        out["test"].append(idx[n_train + n_val:])
+    splits = {k: np.sort(np.concatenate(v)) for k, v in out.items()}
+    splits["external"] = np.flatnonzero(p.site == 1)
+    assert sorted(np.concatenate(list(splits.values())).tolist()) == list(range(len(p)))
     return splits
 
 
@@ -215,7 +251,8 @@ class PhysioNetSequences(Dataset):
                  variant: str = "masked", keep_mask: Optional[bool] = None,
                  horizon: int = HORIZON, threshold: float = THRESHOLD,
                  event_rule: str = "any", window: str = "complete",
-                 exclude_hypotensive_now: bool = True, features: str = "primary"):
+                 exclude_hypotensive_now: bool = True, features: str = "primary",
+                 include_site: bool = False):
         """event_rule: "any" = one future hour below the threshold; "sustained" = two consecutive
         observed hours below it. window: "complete" = all `horizon` future hours were measured;
         "any" = at least one was (cheaper on data, but a window with 5 unmeasured hours can hide
@@ -232,9 +269,13 @@ class PhysioNetSequences(Dataset):
         missing = [v for v in vit + sta if v not in p.vital_names + p.static_names]
         if missing:
             raise ValueError(f"{missing} are not in the exported data")
+        # include_site appends a 1/0 indicator "this patient is from hospital A" to the static
+        # block. Off by default: the task is to predict hypotension, not the hospital, and the
+        # indicator lets a pooled model learn a per-site offset instead of one shared rule.
         self.features = features
+        self.include_site = include_site
         self.vital_names = list(vit)
-        self.static_names = list(sta)
+        self.static_names = list(sta) + (["is_site_A"] if include_site else [])
         self.v_idx = np.array([p.vital_names.index(v) for v in vit])
         self.s_idx = np.array([p.static_names.index(v) for v in sta])
         self.target_index = self.vital_names.index(TARGET)
@@ -299,6 +340,8 @@ class PhysioNetSequences(Dataset):
 
         static = ((self.p.static[j][self.s_idx] - st.static_mean[self.s_idx])
                   / st.static_sd[self.s_idx]).astype(np.float32)
+        if self.include_site:                      # left as a raw 0/1, it is already on scale
+            static = np.append(static, np.float32(self.p.site[j] == 0))
         return {
             "x": torch.from_numpy(np.concatenate(channels, axis=1)),
             "mask": torch.from_numpy(mask),
@@ -334,13 +377,23 @@ def collate_pad(batch: List[Dict[str, torch.Tensor]]) -> Dict[str, torch.Tensor]
 
 def make_loaders(variant: str = "masked", batch_size: int = 64, seed: int = SEED,
                  keep_mask: Optional[bool] = None, num_workers: int = 0,
-                 path: Path = DATA_NPZ, features: str = "primary", **kwargs):
-    """Everything in one call: load, split, fit the training statistics, wrap in DataLoaders."""
+                 path: Path = DATA_NPZ, features: str = "primary",
+                 include_site: bool = False, scheme: str = "pooled", **kwargs):
+    """Everything in one call: load, split, fit the training statistics, wrap in DataLoaders.
+
+    `scheme` picks the split:
+        "pooled"  both hospitals mixed, 70/15/15, stratified on site x ever-hypotensive
+        "site"    train/val/test inside set A only, plus an extra "external" loader holding all
+                  of set B - the A -> B protocol. Stratified on ever-hypotensive, which is what
+                  site x ever-hypotensive reduces to when every patient is from one site.
+    """
+    if scheme not in ("pooled", "site"):
+        raise ValueError("scheme must be 'pooled' or 'site'")
     p = load_patients(path)
-    splits = make_splits(p, seed=seed)
+    splits = make_splits(p, seed=seed) if scheme == "pooled" else make_site_splits(p, seed=seed)
     stats = fit_stats(p, splits["train"])
     sets = {k: PhysioNetSequences(p, idx, stats, variant=variant, keep_mask=keep_mask,
-                                  features=features, **kwargs)
+                                  features=features, include_site=include_site, **kwargs)
             for k, idx in splits.items()}
     gen = torch.Generator().manual_seed(seed)
     loaders = {k: DataLoader(ds, batch_size=batch_size, shuffle=(k == "train"),
@@ -422,6 +475,19 @@ def _check() -> None:
             print(f"  unmeasured cells are filled: {100 * (filled != 0).float().mean():.0f}% "
                   f"non-zero, {uniq:,} distinct filled values "
                   f"({'one per variable means a single constant' if uniq <= 12 else 'carried forward from earlier measurements'})")
+
+    site_splits = make_site_splits(p)
+    print(f"\nthe second split (scheme='site'): train/val/test inside set A, all of set B held out")
+    print(f"{'split':9s} {'patients':>9s} {'% set B':>8s} {'% ever MAP<65':>14s}")
+    for k in ("train", "val", "test", "external"):
+        idx = site_splits[k]
+        ever = np.mean([np.nanmin(p.vitals[i][:, target]) < THRESHOLD
+                        if np.isfinite(p.vitals[i][:, target]).any() else False for i in idx])
+        print(f"{k:9s} {len(idx):>9,} {100 * p.site[idx].mean():>7.1f}% {100 * ever:>13.1f}%")
+    for a, b in (("train", "val"), ("train", "test")):
+        assert not (set(p.ids[site_splits[a]]) & set(p.ids[site_splits[b]]))
+    assert not (set(p.ids[site_splits["train"]]) & set(p.ids[site_splits["external"]]))
+    print("  no patient appears in two of them, and no set B patient is in train/val/test")
 
     loaders, sets, _, _, splits = make_loaders(variant="masked", batch_size=256)
     n_origin = n_event = n_hours = 0

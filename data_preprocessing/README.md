@@ -186,13 +186,17 @@ to predict MAP = 0 mmHg for every hour nobody measured.
 |---|---|---|
 | `variant` | `"masked"` (keep missingness, add mask + time-since-last), `"ffill"` (carry forward), `"median"` (constant) | `"masked"` |
 | `keep_mask` | `True` / `False` — hybrid: impute *and* keep the mask channels | per variant |
-| `features` | `"primary"` = SBP, DBP, HR, Resp + Age, sex, ICULOS (MAP is target and input); `"all"` adds O2Sat + HospAdmTime | `"primary"` |
+| `features` | `"primary"` = SBP, DBP, HR, Resp + Age, sex, ICULOS (MAP is target and input); `"no_bp"` drops SBP and DBP; `"all"` adds O2Sat + HospAdmTime | `"primary"` |
+| `scheme` | `"pooled"` = both hospitals mixed 70/15/15; `"site"` = train/val/test inside set A with an extra `external` loader holding all of set B | `"pooled"` |
+| `include_site` | add a 1/0 "is hospital A" input | `False` |
 | `window` | `"complete"` (all 6 future hours measured) / `"any"` | `"complete"` |
 | `event_rule` | `"any"` (one hour below 65) / `"sustained"` (two consecutive) | `"any"` |
 | `exclude_hypotensive_now` | drop origins where the patient is already below 65 | `True` |
 
-Splits are fixed: by patient, seed 123, 70/15/15, stratified on `site × ever-hypotensive` →
-27,945 / 5,987 / 5,990 patients, each 49.1% set B.
+Splits are fixed: by patient, seed 123, 70/15/15. `scheme="pooled"` stratifies on
+`site × ever-hypotensive` → 27,945 / 5,987 / 5,990 patients, each 49.1% set B.
+`scheme="site"` stratifies on `ever-hypotensive` inside set A → 14,235 / 3,050 / 3,051, each
+68.6% ever-hypotensive, plus `external` = all 19,586 set B patients.
 
 ---
 

@@ -90,8 +90,8 @@ AUROC 0.714, more than all the primary features combined (0.706).
 
 DBP is the last one in and the only borderline case: its missingness is **48.1% in set A against
 13.9% in set B**, so the variable is present for roughly half of one hospital and essentially all
-of the other. It is kept because blood pressure is the outcome's own family, but it is the first
-thing to ablate if the A→B comparison looks odd.
+of the other. It was kept initially because blood pressure is the outcome's own family —
+**and the ablation in section 4 shows it can be dropped at no cost**, along with SBP.
 
 Unit1/Unit2 were the next candidates and were left out for the same reason, more severely: 39.4%
 missing overall, and *recorded* for 53% of set A against 70% of set B, so their missingness is
@@ -451,6 +451,31 @@ afterwards, and it balances anyway (|SMD| 0.022 at worst) because 28,000 patient
 inside each stratum carry their age distribution with them. That is the general pattern: you
 stratify on the few things you cannot afford to get wrong, then verify the rest.
 
+#### Two split schemes, both available
+
+`make_loaders(scheme=...)` selects between them; both are 70/15/15, seed 123, by patient, and
+both stratify the same way.
+
+| `scheme` | train / val / test | extra loader | stratified on |
+|---|---|---|---|
+| `"pooled"` (default) | both hospitals mixed | — | site × ever-hypotensive |
+| `"site"` | set A only | `external` = all 19,586 set B patients | ever-hypotensive |
+
+The second one is the A → B protocol: the model never sees a set B patient while training or
+selecting, so `external` is a genuine external cohort. Its stratification is the same rule as the
+pooled split — `site × ever-hypotensive` collapses to `ever-hypotensive` once every patient comes
+from one site — and it balances just as well:
+
+| split | patients | % ever below 65 | largest \|SMD\| vs the other two |
+|---|---|---|---|
+| train | 14,235 | 68.6% | 0.021 |
+| val | 3,050 | 68.6% | 0.028 |
+| test | 3,051 | 68.6% | 0.037 |
+| external (set B) | 19,586 | 39.8% | held out, not balanced against A by design |
+
+Nothing above 0.1, same as the pooled split. `model/batch_effect.py` checks both and writes
+`batch_effect_site_splits.csv`.
+
 - **By patient, never by row**, 70/15/15.
 - 27,945 / 5,987 / 5,990 patients (39,922 after the age exclusion).
 - Each split: **49.1% set B**, **54.5% ever-hypotensive**.
@@ -527,7 +552,115 @@ Three knobs on `PhysioNetSequences`, measured on the test split:
 
 ---
 
-## 4. Open items / recommendations
+## 4. What the MLP found, and what it was given
+
+The model is an MLP over flattened forecast-origin windows (`../mlp_model/`). Three things from
+it belong in this file, because they change the preprocessing conclusions above.
+
+### Hyperparameters, all selected on the validation split
+
+Test was never used for selection — it was scored once per missing-data strategy at the end of
+the search, and once more for the final model.
+
+| hyperparameter | value | selected how |
+|---|---|---|
+| missing-data strategy | **`masked`** | best validation AUPRC of the three; it also imputes nothing |
+| hidden layers | **256 × 128**, ReLU | 8 configurations sampled from a 48-point grid (seed 123), validation AUPRC |
+| dropout | **0.3** | same search |
+| optimiser | **AdamW**, lr **3e-4**, weight decay **1e-3** | same search |
+| lookback window | **12 h** (hours t−11 … t) | second stage: 2 / 4 / 6 / 8 / 10 / 12 h compared on validation AUPRC, re-run on the final feature set |
+| decision threshold | **0.315** | maximises F1 on validation; re-derived whenever the model changes |
+| loss | binary cross-entropy (`BCEWithLogitsLoss`) | fixed |
+| batch size / early stopping | 1024 / validation AUPRC, patience 4 | fixed |
+| split | **70/15/15 by patient, seed 123**, stratified on site × ever-hypotensive | fixed, as described in section 3 |
+| feature set | MAP, HR, Resp + age, sex, ICULOS; no hospital label (123 inputs) | **decided, not searched** — see below |
+
+### Two modelling decisions that are not hyperparameters
+
+Both were measured on validation like everything else, but both were then settled on grounds the
+validation score cannot see — how the model is meant to be used. They are fixed inputs to the
+search, not things it chooses.
+
+#### No hospital label among the features
+
+A 1/0 "this patient is from hospital A" indicator was tried as an extra input. It helps, slightly
+and consistently: validation AUPRC 0.5887 against 0.5854 with the same features and no label, and
+the same direction without the blood pressures (0.5844 against 0.5817).
+
+**It is still left out.** The label only exists because both hospitals happen to be in the
+training set. A model carrying it cannot be applied to a third hospital — there is no value to
+put in that column — so the small gain is paid for with the thing the project is actually trying
+to demonstrate, which is that the model travels.
+
+The A → B experiment is what makes that trade a bad one, because transfer turns out to cost
+nothing. Set A is the sicker cohort: baseline MAP 77.7 mmHg against 86.1 (SMD −0.67), and its
+patients cross the thresholds far more often — **29.5% vs 14.7% for MAP < 65, and 16.2% vs 6.5%
+for MAP < 60, two and a half times as many**. Trained and selected on set A alone, never shown a
+set B patient:
+
+| cohort | event rate | AUROC | AUPRC | lift over base rate |
+|---|---|---|---|---|
+| held-out set A | 0.297 | 0.8075 | 0.6322 | 2.13× |
+| **set B (external)** | 0.145 | **0.8309** | 0.4740 | **3.26×** |
+
+**AUROC goes up, not down.** A model that has only ever seen hospital A ranks hospital B's
+patients slightly better than it ranks held-out hospital A patients, and the pooled model scores
+0.828 on set B — the same. Mixing set B into training buys nothing for set B.
+
+Two things in that table are easy to misread, so state them explicitly: the AUPRC fall from 0.632
+to 0.474 is the base rate, not the model (relative to each cohort's floor, set B is the better of
+the two), and the accuracy also being higher on set B (0.817 vs 0.725) is likewise just the base
+rate — 85.5% of set B's origins are negative. **AUROC is the only prevalence-free number in the
+table, and it is the one that carries the claim.**
+
+So the model generalises across hospitals without help, and the label would only make it
+hospital-specific. Left out.
+
+#### SBP and DBP dropped
+
+With no hospital label, keeping or removing them makes no measurable difference:
+
+| feature set | features | validation AUPRC | test AUPRC | test AUROC |
+|---|---|---|---|---|
+| with SBP, DBP | 195 | 0.5854 | 0.5887 | 0.8298 |
+| **without SBP, DBP** | **123** | 0.5817 | 0.5854 | 0.8285 |
+
+A gap of 0.0037 on validation and 0.0033 on test — far too small to act on, and the same holds
+for the A → B runs (0.6322 / 0.4740 with them, 0.6267 / 0.4789 without).
+
+The reason is physiological: **MAP already summarises the other two**, MAP ≈ DBP + (SBP − DBP)/3,
+so the three pressures are strongly collinear and the model is given twelve hours of MAP's own
+history regardless. The two extra pressures contribute 72 of the 195 features and no information.
+
+Dropping them also retires the one genuinely awkward variable in the feature table. DBP was the
+borderline case in the missingness ranking — 48.1% missing in set A against 13.9% in set B, and
+its measurement indicator is the single strongest site marker anywhere in this document
+(SMD −1.10). **The final feature set contains no variable whose missingness is close to a
+hospital label.**
+
+### The final model
+
+123 inputs (12 h × 10 channels + age, sex, history), trained on the pooled
+70/15/15 split, threshold 0.315 from validation:
+
+| | precision | recall | F1 | accuracy | AUPRC | AUROC |
+|---|---|---|---|---|---|---|
+| pooled | 0.505 | 0.674 | 0.577 | 0.780 | 0.585 | 0.829 |
+| set A | 0.538 | 0.725 | 0.618 | 0.734 | 0.628 | 0.807 |
+| set B | 0.426 | 0.557 | 0.483 | 0.830 | 0.477 | 0.828 |
+
+Event rate is 0.223, so the pooled AUPRC is a 2.6x lift. Dropping the two
+pressures cost +0.0033 AUPRC against the 195-feature model and nothing in F1.
+
+### The modelled variables, after both decisions
+
+| | kept | dropped |
+|---|---|---|
+| vital values | MAP (outcome and input), HR, Resp | SBP, DBP |
+| demographics | Age, sex, ICULOS | — |
+| site | — | the hospital indicator |
+
+## 5. Open items / recommendations
 
 1. **Report every metric per site, and say why.** The sentence to include: *"the two hospitals
    differ twofold in event rate (29.7% vs 14.2%), so precision, F1 and AUPRC are not directly
@@ -553,15 +686,14 @@ Three knobs on `PhysioNetSequences`, measured on the test split:
 4. **Ablate the mask channels in the A→B comparison.** `DBP_measured` is near enough a site
    label; a masked-variant model can identify the hospital through missingness even on the
    harmonized grid.
-5. **A → B external validation is still unmeasured.** Once a model exists: fit on A, report the
-   same metric under CV within A and on all of B; the difference is the cost of the shift.
-   Refitting inside B separates "B is shifted" from "B is simply harder to predict". Note this
-   conflicts with the pooled-training decision — if you keep pooling, run the A→B split once as a
-   diagnostic rather than as the main evaluation.
+5. **A → B external validation: done, see section 4.** AUROC 0.808 on held-out set A against
+   0.831 on set B, so discrimination does not degrade. The AUPRC gap is the twofold base-rate
+   difference. The pooled 70/15/15 split stays the main evaluation; the A-only split lives in
+   `mlp_model/experiments.py` as a one-off diagnostic.
 
 ---
 
-## 5. Backups
+## 6. Backups
 
 `EDA/PhysioNet2019_EDA.ipynb.bak` … `.bak5` are snapshots taken before each round of edits to
 the notebook, newest last. `~/.local/share/jupyter/kernels/sc/kernel.json.bak` is the kernel spec

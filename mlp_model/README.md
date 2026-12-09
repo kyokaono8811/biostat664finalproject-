@@ -23,19 +23,26 @@ below 65, all six future hours measured) becomes one row: the last `lookback` ho
 channel flattened, plus the static block and a `history` feature saying how much of the window was
 real. 533,158 training rows from 27,945 patients; the split is still by patient.
 
-## What was chosen, and on what
+## Selected hyperparameters, and how each was selected
 
-Everything was selected on **validation AUPRC** — never on test. Test was scored once per
-strategy, and reported per hospital.
+**Every one of these was chosen on the validation split, never on test.** Test was scored once
+per strategy at the end of stage 1, and once more for the final model.
 
-| | choice | why |
+| hyperparameter | value | selected how |
 |---|---|---|
-| missing-data strategy | `masked` | marginally best on validation, and it imputes nothing |
-| architecture | 256 × 128, dropout 0.3 | stage 1 |
-| optimiser | AdamW, lr 3e-4, weight decay 1e-3 | stage 1 |
-| lookback | 12 h (195 features) | stage 2 |
-| loss | binary cross-entropy (`BCEWithLogitsLoss`) | — |
-| decision threshold | 0.328 | maximises F1 on validation |
+| feature set | **MAP, HR, Resp + age, sex, ICULOS**, no hospital label | **decided, not searched** (see `../data_preprocessing/NOTES_setAB_and_preprocessing.md` §4) |
+| missing-data strategy | **`masked`** | stage 1: best validation AUPRC of the three; it also imputes nothing |
+| hidden layers | **256 × 128**, ReLU | stage 1: 8 configurations sampled from a 48-point grid (seed 123) |
+| dropout | **0.3** | stage 1 |
+| optimiser | **AdamW**, lr **3e-4**, weight decay **1e-3** | stage 1 |
+| lookback window | **12 h** (hours t−11 … t) | **stage 2**: `--study-lookback 2,4,6,8,10,12 --features no_bp`, highest validation AUPRC of the six |
+| input width | **123** = 12 h × 10 channels + 2 static + 1 history | follows from the above |
+| decision threshold | **0.315** | `final_eval.py`: maximises F1 on validation |
+| loss | binary cross-entropy (`BCEWithLogitsLoss`) | fixed — it *is* cross-entropy for a binary label, computed from logits for numerical stability |
+| batch size | 1024 | fixed |
+| early stopping | validation AUPRC, patience 4 | fixed; the chosen model ran 20 epochs |
+| split | 70/15/15 by patient, seed 123, stratified on site × ever-hypotensive | fixed |
+| forecast horizon | 6 h (t+1 … t+6), event = MAP < 65 at any of them | fixed by the task |
 
 ## Results
 
@@ -59,11 +66,11 @@ the hyperparameter noise floor.
 
 | | precision | recall | F1 | accuracy | AUPRC | AUROC |
 |---|---|---|---|---|---|---|
-| pooled | 0.498 | 0.686 | 0.577 | 0.776 | 0.589 | 0.830 |
-| set A | 0.527 | 0.741 | 0.616 | 0.726 | 0.631 | 0.807 |
-| set B | 0.427 | 0.556 | 0.483 | 0.831 | 0.476 | 0.828 |
+| pooled | 0.505 | 0.674 | 0.577 | 0.780 | 0.585 | 0.829 |
+| set A | 0.538 | 0.725 | 0.618 | 0.734 | 0.628 | 0.807 |
+| set B | 0.426 | 0.557 | 0.483 | 0.830 | 0.477 | 0.828 |
 
-Event rate is 0.223 pooled, so AUPRC 0.589 is a **2.6× lift** over chance.
+Event rate is 0.223 pooled, so AUPRC 0.585 is a **2.6× lift** over chance.
 
 **Reading the per-hospital numbers.** The two hospitals differ twofold in event rate (29.7% vs
 14.2%), so precision, F1 and AUPRC are not directly comparable between them — precision is bounded
@@ -73,7 +80,7 @@ Choosing a separate threshold inside each hospital does not close the gap (set B
 which is the evidence that the difference is the base rate rather than the model.
 
 **Accuracy is the weakest of the four metrics here.** 77.7% of test origins are negative, so
-"never raise an alarm" scores 0.777 pooled — above this model's 0.776. 80% of the accuracy comes
+"never raise an alarm" scores 0.777 pooled, against this model's 0.780. 80% of the accuracy comes
 from correctly predicting the quiet hours. Quote it next to the 0.777, or lean on F1 and AUPRC.
 
 ## Files
@@ -87,3 +94,4 @@ from correctly predicting the quiet hours. Quote it next to the 0.777, or lean o
 | `mlp_best.json`, `mlp_lookback.json` | the winners each stage selected |
 | `final_model.json` / `.pt` | final hyperparameters, metrics, and weights |
 | `final_metrics.png` | precision / F1 / accuracy / recall, per hospital |
+| `experiments.py`, `experiments.*` | the SBP/DBP, hospital-label and A→B comparisons |

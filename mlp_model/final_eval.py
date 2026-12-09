@@ -48,7 +48,11 @@ from train_mlp import (Config, INK2, SERIES, SEED, auprc, auroc, build_table, sl
 
 HERE = Path(__file__).resolve().parent
 VARIANT = "masked"          # ffill and median were indistinguishable; masked won on validation
-FEATURES = "primary"
+# Two settled decisions, not search results (NOTES section 4): SBP and DBP add nothing once MAP's
+# own history is in the window, and the hospital indicator is left out so the model is not tied
+# to these two hospitals. Everything else below is whatever the validation search picked.
+FEATURES = "no_bp"
+INCLUDE_SITE = False
 EPOCHS, PATIENCE = 25, 4
 
 
@@ -94,7 +98,8 @@ def main() -> None:
     stats = fit_stats(patients, splits["train"])
     data = {}
     for part in ("train", "val", "test"):
-        ds = PhysioNetSequences(patients, splits[part], stats, variant=VARIANT, features=FEATURES)
+        ds = PhysioNetSequences(patients, splits[part], stats, variant=VARIANT, features=FEATURES,
+                                include_site=INCLUDE_SITE)
         X, y, site, _ = build_table(ds, lookback)
         X = slice_lookback(X, lookback, lookback, ds.n_channels, len(ds.static_names))
         data[part] = (torch.from_numpy(X), y, site)
@@ -112,7 +117,8 @@ def main() -> None:
     print(f"validation AUPRC {auprc(yv, pv):.4f} | test AUPRC {auprc(yt, pt):.4f} | "
           f"test AUROC {auroc(yt, pt):.4f}")
 
-    out = {"variant": VARIANT, "features": FEATURES, "lookback_hours": lookback,
+    out = {"variant": VARIANT, "features": FEATURES, "include_site": INCLUDE_SITE,
+           "vitals": ds.vital_names, "static": ds.static_names, "lookback_hours": lookback,
            "hidden": list(cfg.hidden), "dropout": cfg.dropout, "lr": cfg.lr,
            "weight_decay": cfg.weight_decay, "batch_size": 1024, "optimizer": "AdamW",
            "loss": "BCEWithLogits", "epochs_run": res["epoch"] + 1, "seed": SEED,
