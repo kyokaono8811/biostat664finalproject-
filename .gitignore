@@ -3,3 +3,9 @@
 *.psv
 __pycache__/
 .env
+
+# Batch logs and the executed copies nbconvert writes; the notebooks themselves are the source
+*.log
+.pipeline_jobs
+_executed_*.ipynb
+_smoke_*.ipynb

@@ -19,10 +19,25 @@ Everything runs from this folder. Two environments are used:
 | environment | used for | note |
 |---|---|---|
 | `sc` (conda, python 3.10) | everything on CPU | needs `LD_PRELOAD` to the env's own libstdc++ |
-| `scgpu` (venv, torch 2.14 + cu126) | the GRU and covariance models | `../envs/scgpu`, see below |
+| `scgpu` (venv, torch 2.14 + cu126) | the GRU and covariance models | a CUDA build of the same packages |
 
-The batch scripts set both for you. On a login node, prefix any direct python call with
-`LD_PRELOAD=/home/mhanyu/.conda/envs/sc/lib/libstdc++.so.6`.
+Both need NumPy, PyTorch, Matplotlib and an IPython kernel registered under the names below.
+
+### Configure once: `map_forecast/env.sh`
+
+**This is the only file another user needs to edit.** It holds every machine-specific value --
+interpreter, kernel names, SLURM accounts and partitions, where run output goes -- and every one
+of them is overridable from the shell instead, so nothing in the repository has to change:
+
+```bash
+export BIOSTAT664_PYTHON=$HOME/.conda/envs/myenv/bin/python
+export BIOSTAT664_ACCOUNT_CPU=my_account      # and _GPU, _PARTITION_CPU, _PARTITION_GPU
+export BIOSTAT664_RUNS=/somewhere/with/space  # checkpoints, a few GB
+```
+
+The three `*.sbatch` scripts and `run_pipeline.sh` all source it, so they stay in step. For a
+direct python call on a login node, `source map_forecast/env.sh` first -- it also sets the
+`LD_PRELOAD` that lets torch import after matplotlib.
 
 ### 0. Data
 
@@ -45,7 +60,7 @@ sbatch --job-name=gru_masked_mse --export=ALL,NB=gru_masked_mse run_notebook_gpu
 ### 2. Carry the winner forward
 
 ```bash
-python select_best.py            # writes TRIALS_TO_RUN into the three dependent notebooks
+source env.sh && $BIOSTAT664_PYTHON select_best.py   # writes TRIALS_TO_RUN into the three dependent notebooks
 ```
 
 Selection is on validation RMSE, one configuration per history length. The error-structure
@@ -63,7 +78,7 @@ sbatch --job-name=mlp_gru_per_window_cov --export=ALL,NB=mlp_gru_per_window_cov 
 ### 4. Score the held-out patients
 
 ```bash
-python score_on_test.py          # every saved checkpoint, on the test split; no retraining
+$BIOSTAT664_PYTHON score_on_test.py   # every saved checkpoint, on the test split; no retraining
 sbatch --job-name=mlp_probability --export=ALL,NB=mlp_probability run_notebook.sbatch
 sbatch --job-name=gru_probability --export=ALL,NB=gru_probability run_notebook.sbatch
 ```
@@ -77,14 +92,16 @@ re-maximised there.
 ```bash
 sbatch --job-name=site_gru_A --export=ALL,BIOSTAT664_TRAIN_SITE=A run_site_gru.sbatch
 sbatch --job-name=site_gru_B --export=ALL,BIOSTAT664_TRAIN_SITE=B run_site_gru.sbatch
-python eval_site_transfer.py <run folder> ...   # probability metrics on test and on the other hospital
+$BIOSTAT664_PYTHON eval_site_transfer.py <run folder> ...   # probability metrics on test and on the other hospital
 ```
 
 ### 6. The figures
 
 ```bash
 cd ../performance_analysis
-jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=sc \
+source ../map_forecast/env.sh
+"$(dirname "$BIOSTAT664_PYTHON")/jupyter" nbconvert --to notebook --execute \
+    --ExecutePreprocessor.kernel_name="$BIOSTAT664_KERNEL_CPU" \
     --output _executed.ipynb search_and_lookback.ipynb
 ```
 
@@ -96,6 +113,8 @@ submit the whole thing at once.
 ```
 data_preprocessing/     the export pipeline, the EDA notebook, and every table and figure from it
 map_forecast/           the six models, the search, and the scoring scripts
+  env.sh                every machine-specific setting, sourced by all four run scripts
+  run_pipeline.sh       steps 1-4 as one SLURM dependency chain
 performance_analysis/   one notebook that draws every figure in the report
 ```
 

@@ -10,7 +10,7 @@ feed a Gaussian forecast model that derives P(min MAP < 65) from its predictive 
 
 Run the self-check with the environment that has torch:
 
-    /home/mhanyu/.conda/envs/drasi/bin/python physionet_data.py
+    python physionet_data.py              # any env with numpy + pandas
 
 Two preprocessing variants, selected with `variant=`:
 

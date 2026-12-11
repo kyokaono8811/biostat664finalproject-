@@ -6,11 +6,12 @@
 #SBATCH --mem=32G
 #SBATCH --time=4:00:00
 #SBATCH --output=%x-%j.log
+# Account and partition above are defaults for submitting this file by hand. run_pipeline.sh
+# passes BIOSTAT664_ACCOUNT_CPU / _PARTITION_CPU on the command line, which takes precedence.
 
-export LD_PRELOAD=/home/mhanyu/.conda/envs/sc/lib/libstdc++.so.6
-export BIOSTAT664_HOSPITAL_A=/scratch/kinfai_root/kinfai0/mhanyu/biostats664/final_proj/datasets/training/training_setA
-export BIOSTAT664_HOSPITAL_B=/scratch/kinfai_root/kinfai0/mhanyu/biostats664/final_proj/datasets/training/training_setB
 cd "$SLURM_SUBMIT_DIR"
-srun /home/mhanyu/.conda/envs/sc/bin/jupyter nbconvert --to notebook --execute \
+source env.sh
+srun "$(dirname "$BIOSTAT664_PYTHON")/jupyter" nbconvert --to notebook --execute \
      --output "_executed_$NB.ipynb" \
-     --ExecutePreprocessor.kernel_name=sc --ExecutePreprocessor.timeout=43200 "$NB.ipynb"
+     --ExecutePreprocessor.kernel_name="$BIOSTAT664_KERNEL_CPU" \
+     --ExecutePreprocessor.timeout=43200 "$NB.ipynb"

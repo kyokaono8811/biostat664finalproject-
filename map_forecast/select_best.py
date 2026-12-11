@@ -35,6 +35,40 @@ def lookback_of(preset):
     return int(next(part for part in preset.split("-") if part.startswith("lb"))[2:])
 
 
+def trials_statement_span(source):
+    """Character range of the whole `TRIALS_TO_RUN = ...` statement, brackets balanced."""
+    start = source.find("TRIALS_TO_RUN = ")
+    if start < 0:
+        return None
+    depth, index = 0, start
+    while index < len(source):
+        character = source[index]
+        if character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+        elif character == "\n" and depth == 0:
+            index += 1
+            break
+        index += 1
+    while index < len(source) and source[index - 1] != "\n":      # take any trailing comment
+        index += 1
+    return start, index
+
+
+def is_real_run(folder):
+    """A finished search, not a one-epoch smoke run.
+
+    Smoke runs write the same files into the same place and some of them carry a *newer*
+    timestamp than the real searches, so taking the newest folder is not safe. A smoke trial is
+    capped at one epoch, which is what separates them. Without this check the MLP's dependent
+    notebooks were handed the smoke run's first grid point instead of the search winner.
+    """
+    for summary in folder.glob("*/summary.json"):
+        return json.loads(summary.read_text()).get("settings", {}).get("max_epochs", 0) > 1
+    return False
+
+
 def best_trials(arch):
     """The lowest-RMSE trial at each history length, shortest first.
 
@@ -43,7 +77,7 @@ def best_trials(arch):
     Every downstream notebook is therefore fitted at all four, not only at the RMSE winner.
     """
     runs = sorted(p for p in (RUNS / SEARCHES[arch]).glob("*")
-                  if (p / "trial_comparison.csv").exists())
+                  if (p / "trial_comparison.csv").exists() and is_real_run(p))
     if not runs:
         raise SystemExit(f"No finished search under {RUNS / SEARCHES[arch]}; run the MSE notebook first.")
     with (runs[-1] / "trial_comparison.csv").open() as handle:
@@ -76,9 +110,14 @@ def main():
         # the per-window notebook prefixes its trial names with the architecture; the others do not
         names = [f"{arch}-{row['preset']}" if len(archs) > 1 else row["preset"]
                  for arch in archs for row in winners[arch]]
-        literal = ("TRIALS_TO_RUN = (\n"
-                   + "".join(f'    "{n}",\n' for n in names)
-                   + ")     # one per history length, from the masked-MSE search\n")
+        # written inside the environment-variable fallback, not in place of it: the notebooks
+        # keep BIOSTAT664_TRIALS and BIOSTAT664_ALL_TRIALS as overrides, and replacing the whole
+        # statement with a bare tuple silently removed them.
+        literal = ("TRIALS_TO_RUN = (tuple(_named) if _named\n"
+                   "                 else ALL_TRIALS if os.environ.get(\"BIOSTAT664_ALL_TRIALS\")\n"
+                   "                 else (\n"
+                   + "".join(f'                     "{n}",\n' for n in names)
+                   + "                 ))     # chosen by the masked-MSE search\n")
         path = HERE / f"{notebook}.ipynb"
         nb = json.loads(path.read_text())
         hit = 0
@@ -86,13 +125,13 @@ def main():
             if cell["cell_type"] != "code":
                 continue
             src = "".join(cell["source"])
-            # the statement may already be a multi-line tuple from an earlier run of this
-            # script, so the match has to cover the whole assignment. Replacing only its first
-            # line leaves the previous entries behind and breaks the notebook.
-            found = TRIALS_STATEMENT.search(src)
-            if found is None:
+            # The statement may be a multi-line tuple from an earlier run, or a conditional
+            # expression with nested calls. A regex cannot see the end of either, so the extent
+            # is found by balancing brackets from the "=" to the end of the statement.
+            span = trials_statement_span(src)
+            if span is None:
                 continue
-            start, end = found.span()
+            start, end = span
             cell["source"] = (src[:start] + literal + src[end:]).splitlines(keepends=True)
             cell["outputs"], cell["execution_count"] = [], None
             hit += 1

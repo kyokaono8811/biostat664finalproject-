@@ -5,22 +5,22 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=48G
-#SBATCH --time=4:00:00
+#SBATCH --time=0:40:00
 #SBATCH --output=%x-%j.log
 
 # The A -> B protocol: train and select inside Hospital A, score the whole of Hospital B.
 export BIOSTAT664_SCHEMES=site
 export BIOSTAT664_TRAIN_SITE=${BIOSTAT664_TRAIN_SITE:-A}
 export BIOSTAT664_ARCHITECTURES=gru
-# the full grid inside this hospital: 8 sampled points x 4 lookbacks. Each hospital picks its
-# own configuration on its own validation patients, which is what a deployment there would do;
-# the held-out test patients and the whole other hospital are then scored with it.
-export BIOSTAT664_ALL_TRIALS=1
+# One configuration, the same in both hospitals: GRU with the per-window covariance at the 18 h
+# lookback, on the grid point the pooled masked-MSE search chose. Nothing is searched here, so
+# the only thing that differs between the two directions is which hospital supplied the data.
+export BIOSTAT664_TRIALS=gru-site-masked-lb18-256x128-do0.1-lr0.0003-wd0.001
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
-export LD_PRELOAD=/home/mhanyu/.conda/envs/sc/lib/libstdc++.so.6
 cd "$SLURM_SUBMIT_DIR"
+source env.sh
 nvidia-smi --query-gpu=name,memory.total --format=csv
-srun /home/mhanyu/.conda/envs/sc/bin/jupyter nbconvert --to notebook --execute \
+srun "$(dirname "$BIOSTAT664_PYTHON")/jupyter" nbconvert --to notebook --execute \
      --output "_site_gru_per_window_cov.ipynb" \
-     --ExecutePreprocessor.kernel_name=scgpu --ExecutePreprocessor.timeout=43200 \
+     --ExecutePreprocessor.kernel_name="$BIOSTAT664_KERNEL_GPU" --ExecutePreprocessor.timeout=43200 \
      mlp_gru_per_window_cov.ipynb

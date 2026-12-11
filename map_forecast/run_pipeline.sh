@@ -16,16 +16,21 @@
 # instead of being submitted twice.
 set -euo pipefail
 cd "$(dirname "$0")"
+source env.sh
 
 # only a job that is pending or actually running counts as reusable - a job in CANCELLED or
 # COMPLETING state would otherwise be adopted as a dependency that can never satisfy afterok
 running() { squeue -u "$USER" -h -n "$1" -t PENDING,RUNNING -o "%i" | head -1; }
 
 cpu() {   # cpu <notebook> [extra sbatch args]
-  sbatch --parsable --job-name="$1" --export=ALL,NB="$1" "${@:2}" run_notebook.sbatch
+  sbatch --parsable --job-name="$1" --export=ALL,NB="$1" \
+         --account="$BIOSTAT664_ACCOUNT_CPU" --partition="$BIOSTAT664_PARTITION_CPU" \
+         "${@:2}" run_notebook.sbatch
 }
 gpu() {   # gpu <notebook> [extra sbatch args]
-  sbatch --parsable --job-name="$1" --export=ALL,NB="$1" "${@:2}" run_notebook_gpu.sbatch
+  sbatch --parsable --job-name="$1" --export=ALL,NB="$1" \
+         --account="$BIOSTAT664_ACCOUNT_GPU" --partition="$BIOSTAT664_PARTITION_GPU" \
+         "${@:2}" run_notebook_gpu.sbatch
 }
 reuse_or() {   # reuse_or <notebook> <cpu|gpu> [extra args]
   local id; id=$(running "$1")
@@ -36,11 +41,11 @@ A=$(reuse_or mlp_masked_mse cpu --time=6:00:00)
 B=$(reuse_or gru_masked_mse gpu --time=8:00:00)
 echo "1  search           mlp(cpu)=$A   gru(gpu)=$B"
 
-C=$(sbatch --parsable --job-name=select_best --account=kinfai1 --partition=standard \
+C=$(sbatch --parsable --job-name=select_best \
+    --account="$BIOSTAT664_ACCOUNT_CPU" --partition="$BIOSTAT664_PARTITION_CPU" \
     --cpus-per-task=1 --mem=4G --time=0:10:00 --output=select_best-%j.log \
     --dependency=afterok:"$A":"$B" \
-    --wrap="export LD_PRELOAD=/home/mhanyu/.conda/envs/sc/lib/libstdc++.so.6; cd $PWD; \
-            /home/mhanyu/.conda/envs/sc/bin/python -u select_best.py")
+    --wrap="cd $PWD; source env.sh; \$BIOSTAT664_PYTHON -u select_best.py")
 echo "2  select           $C"
 
 D=$(cpu mlp_gaussian_ar1       --time=2:00:00 --dependency=afterok:"$C")

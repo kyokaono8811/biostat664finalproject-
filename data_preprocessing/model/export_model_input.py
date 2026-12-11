@@ -2,7 +2,7 @@
 
 Run with the environment that holds the EDA cache (the `sc` kernel):
 
-    /home/mhanyu/.conda/envs/sc/bin/python export_model_input.py
+    python export_model_input.py          # the env that holds the EDA cache (numpy 2.x, pandas)
 
 The harmonized pickle is written by numpy 2.x and cannot be unpickled by the older numpy in the
 torch environment, so the model input travels as a flat .npz instead. Rows stay in patient /
