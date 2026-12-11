@@ -29,12 +29,18 @@ the domain classifier, the harmonization of value grids — is kept in
 The selection rule was the bottom block of this chart. Everything kept is missing in **at most
 15.4%** of patient-hours. The next candidates are a long way behind:
 
-| left out | % missing | |
+| left out | % missing | why |
 |---|---|---|
-| DBP | 31.3 | see below |
-| Unit1 / Unit2 (ICU type) | 39.4 | and *recorded* for 53% of set A against 70% of set B, so its missingness is close to a hospital label |
+| **O2Sat** | **13.1** | clears the cut, but excluded on physiology — see below |
+| SBP | 14.6 | MAP already carries it — see below |
+| **HospAdmTime** | **0.0** | complete, but a hospital marker — see below |
+| DBP | 31.3 | MAP already carries it; also the worst site marker in the data |
+| Unit1 / Unit2 (ICU type) | 39.4 | *recorded* for 53% of set A against 70% of set B, so its missingness is close to a hospital label |
 | Temp | 66.2 | |
 | Glucose and every other lab | 83–100 | |
+
+Two variables clear the missingness cut and are still left out. Both exclusions are argued
+below, because "it was missing too often" is not the reason for either.
 
 MAP is an input as well as the target because its own recent history is the strongest predictor
 available — the within-patient correlation at a one-hour lag is 0.41.
@@ -60,6 +66,67 @@ was trained on hospital A alone and tested on hospital B (0.6322 / 0.4740 with t
 Dropping DBP also removed the worst variable in the dataset for hospital leakage — it is missing
 for 48.1% of set A patients against 13.9% of set B, by far the strongest site marker we found.
 **The final feature set contains no variable whose missingness pattern tracks the hospital.**
+
+### Why O2Sat is not used
+
+It passes the missingness rule (13.1%, less than Resp) and it is not collinear with MAP the way
+the other pressures are, so it was tried. **In an ICU, SpO2 is actively regulated.** Oxygen
+therapy holds it in a narrow band and it is capped at 100%, so most of what it would otherwise
+tell you has already been absorbed by the treatment:
+
+| | median | within-patient SD | coefficient of variation |
+|---|---|---|---|
+| **O2Sat** | 98.0 | **1.71** | **3.0%** |
+| MAP | 80.0 | 9.15 | 19.8% |
+| HR | 83.5 | 7.53 | 20.5% |
+| Resp | 18.0 | 3.18 | 27.2% |
+
+97.0% of all readings fall between 92 and 100, and **24.2% sit exactly at the 100% ceiling**. Its
+relative variation is six to nine times smaller than the other vitals'. Adding it to the model
+matched that: validation AUPRC 0.5795 against 0.5817 without it, test 0.5845 against 0.5854 — 36
+more inputs, nothing gained.
+
+### Why HospAdmTime is not used
+
+Hours between hospital admission and ICU admission; negative means the patient was on a ward
+first. It is complete (0% missing) and clinically sensible — a long wait before the ICU says
+something about the pathway — but it is close to a hospital label.
+
+![HospAdmTime, set A against set B](EDA/09j_hospadmtime.png)
+
+**Set B never records a positive value and its maximum is exactly 0.00**, while 1.3% of set A is
+positive, up to +24 h. **45.4% of set A reaches the ICU within an hour of admission against 15.0%
+of set B.** On its own the variable identifies the hospital at **AUROC 0.77** from a gradient-boosted tree
+ensemble (`HistGradientBoostingClassifier`, depth 3, 5-fold out-of-fold) — more than every other
+feature combined (0.71). **Logistic regression on the same variable gets only 0.59**, and the gap
+between the two is the point. A linear model has one coefficient for the variable, so it can only
+express "lower values mean set B". A tree splits at thresholds, so it can isolate *exactly zero*
+and *greater than zero*. The signal lives in those hard edges, which is a recording convention,
+not a patient property.
+
+**Its SMD would have waved it through.** This is the one place in the project where the two
+measures disagree sharply, so both are worth keeping:
+
+| variable | SMD | site AUROC |
+|---|---|---|
+| MAP | −0.667 | 0.683 |
+| Age | +0.169 | 0.557 |
+| HR | +0.116 | 0.549 |
+| sex | +0.084 | 0.519 |
+| **HospAdmTime** | **+0.073** — under the 0.1 line | **0.714** — the highest of any variable |
+| ICULOS | +0.067 | 0.539 |
+| Resp | −0.021 | 0.615 |
+
+SMD compares means scaled by a pooled SD. HospAdmTime's means are −45.0 h and −52.8 h, both
+dragged by a tail reaching −5,367 h, so the standardized gap comes out at 0.073 — negligible by
+our own rule. The single-feature AUROC asks a different question: can *any* model tell the sites
+apart from this variable alone — the AUROC column uses a boosted tree precisely because it can
+pick up shapes a linear model cannot. **A difference in shape is invisible to the first and
+obvious to the second.** Resp is a milder case of the same thing (SMD −0.021, AUROC 0.615: set
+B's respiratory rates sit on a few integers where set A's are spread out).
+
+Including it would put a hospital indicator into the model through the back door, which is the
+one thing section 2's split design is trying to avoid.
 
 ### How the two hospitals compare on exactly these variables
 
@@ -151,6 +218,7 @@ F1 and accuracy do — 0.315 is where the predicted probability has to sit befor
 raised, and lowering it trades precision for recall without retraining anything.
 
 **Final model on the test set** (`../mlp_model/final_model.json`, weights in `final_model.pt`):
+123 inputs, threshold 0.315.
 
 | | precision | recall | F1 | accuracy | AUPRC | AUROC |
 |---|---|---|---|---|---|---|

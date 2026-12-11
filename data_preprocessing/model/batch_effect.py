@@ -244,8 +244,14 @@ def main() -> None:
           f"\n         {HERE / 'batch_effect.png'}")
 
 
+# The six variables the model ends up using; the figure shows these and nothing else.
+FINAL_VARS = ["MAP", "HR", "Resp", "Age", "Gender", "stay_h"]
+
+
 def draw(site: pd.DataFrame, split_tbl: pd.DataFrame, splits, frame: pd.DataFrame) -> None:
     """Left: the hospital batch effect we cannot remove. Right: what the stratified split added."""
+    keep = [v for v in FINAL_VARS if v in site.index]
+    site, split_tbl = site.loc[keep], split_tbl[split_tbl.index.get_level_values("variable").isin(keep)]
     order = site["smd"].abs().sort_values().index
     yy = np.arange(len(order))
     fig, axes = plt.subplots(1, 2, figsize=(14, 0.42 * len(order) + 2.6))
@@ -281,7 +287,7 @@ def draw(site: pd.DataFrame, split_tbl: pd.DataFrame, splits, frame: pd.DataFram
         ax.axvline(0, color=INK2, lw=1)
         for t in (-SMD_CUT, SMD_CUT):
             ax.axvline(t, color=AXIS, lw=1, ls="--")
-        ax.set_yticks(yy, list(order), fontsize=11)
+        ax.set_yticks(yy, ["ICULOS" if v == "stay_h" else v for v in order], fontsize=11)
         ax.set_xlabel(f"{xlabel} (dashed: +/- {SMD_CUT})", fontsize=11)
         ax.tick_params(labelsize=11)
         ax.grid(axis="y", visible=False)

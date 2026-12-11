@@ -87,7 +87,13 @@ BACKUP_STATIC = ["HospAdmTime"]
 NO_BP_VITALS = ["MAP", "HR", "Resp"]
 FEATURE_SETS = {"primary": (PRIMARY_VITALS, PRIMARY_STATIC),
                 "all": (PRIMARY_VITALS + BACKUP_VITALS, PRIMARY_STATIC + BACKUP_STATIC),
-                "no_bp": (NO_BP_VITALS, PRIMARY_STATIC)}
+                "no_bp": (NO_BP_VITALS, PRIMARY_STATIC),
+                # Tried and not kept. O2Sat is actively regulated in an ICU - oxygen therapy
+                # holds it near 92-100% and it is capped at 100 - so it varies far less than the
+                # others (coefficient of variation 3.0% against 19.8% for MAP; 24.2% of readings
+                # sit exactly at 100). Most of its information has been absorbed by the treatment,
+                # and adding it changed nothing (validation AUPRC 0.5795 against 0.5817).
+                "selected": (NO_BP_VITALS + ["O2Sat"], PRIMARY_STATIC)}
 
 
 # --------------------------------------------------------------------------------------- loading

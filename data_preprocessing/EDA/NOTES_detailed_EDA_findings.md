@@ -11,7 +11,7 @@ Working notes for the PhysioNet 2019 project. Covers what was added to the EDA n
 
 | Path | What it is |
 |---|---|
-| `EDA/PhysioNet2019_EDA.ipynb` | EDA notebook, sections 6.1–6.4 added (cells 26–33) |
+| `PhysioNet2019_preprocessing_EDA.ipynb` | EDA notebook, sections 6.1–6.4 added (cells 26–33) |
 | `datasets/physionet2019_all.pkl` | raw combined table, 1,552,210 rows × 40,336 patients |
 | `datasets/physionet2019_harmonized.pkl` | grids equalised + age ranges aligned, 1,536,483 rows × 39,922 patients (§6.4) |
 | `datasets/physionet2019_model_input.npz` | flat export for the model pipeline, 8 MB |
@@ -740,6 +740,6 @@ pressures cost +0.0033 AUPRC against the 195-feature model and nothing in F1.
 
 ## 6. Backups
 
-`EDA/PhysioNet2019_EDA.ipynb.bak` … `.bak5` are snapshots taken before each round of edits to
+`EDA/PhysioNet2019_EDA.ipynb.bak` … `.bak5` (under the earlier name) are snapshots taken before each round of edits to
 the notebook, newest last. `~/.local/share/jupyter/kernels/sc/kernel.json.bak` is the kernel spec
 before the LD_PRELOAD line was added. Delete when you no longer want them.

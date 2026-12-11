@@ -76,7 +76,7 @@ fresh clone runs without editing anything — only the raw data has to be downlo
 
 | # | step | produces | time |
 |---|---|---|---|
-| 1 | `EDA/PhysioNet2019_EDA.ipynb`, from the top through §6 (cells 0–26) | `datasets/physionet2019_all.pkl` | first run: the ~40,000-file download dominates; afterwards seconds, from the cache |
+| 1 | `PhysioNet2019_preprocessing_EDA.ipynb`, from the top through §6 (cells 0–26) | `datasets/physionet2019_all.pkl` | first run: the ~40,000-file download dominates; afterwards seconds, from the cache |
 | 2 | same notebook, §6.1 – §6.4 (cells 27–34) | `datasets/physionet2019_harmonized.pkl`, `EDA/09*.csv/png` | ~45 s |
 | 3 | `$SC model/export_model_input.py` | `datasets/physionet2019_model_input.npz` | 7 s |
 | 4 | `$SC model/batch_effect.py` | `model/batch_effect_*.csv` | 25 s |
@@ -211,8 +211,8 @@ final_proj/
 │   ├── physionet2019_all.pkl          raw combined table          (step 1)
 │   ├── physionet2019_harmonized.pkl   grids + age range aligned   (step 2)
 │   └── physionet2019_model_input.npz  flat model input, 8 MB      (step 3)
+├── PhysioNet2019_preprocessing_EDA.ipynb   steps 1–2
 ├── EDA/
-│   ├── PhysioNet2019_EDA.ipynb        steps 1–2
 │   └── 0*.csv / 0*.png                every table and figure
 └── model/
     ├── export_model_input.py          step 3
@@ -221,5 +221,5 @@ final_proj/
     └── batch_effect_*.csv/.png         step 4 output
 ```
 
-Notebook snapshots `PhysioNet2019_EDA.ipynb.bak` … `.bak6` are from before each round of edits,
+Notebook snapshots `PhysioNet2019_EDA.ipynb.bak` … `.bak6` (under the earlier name) are from before each round of edits,
 newest last; delete when you no longer want them.
