@@ -143,8 +143,9 @@ def main():
                 body.set_alpha(0.9)
             parts["cmedians"].set_color("white")
             parts["cmedians"].set_linewidth(1.6)
-        ax.set_title(f"{title}: SMD = {s['smd']:+.2f} [{s['lo']:+.2f}, {s['hi']:+.2f}]",
-                     fontsize=10, weight="bold")
+        # the interval is kept in the CSV but off the panel: at these sample sizes it is
+        # +/-0.02 everywhere and only crowds the title
+        ax.set_title(f"{title}: SMD = {s['smd']:+.2f}", fontsize=10, weight="bold")
         ax.set_ylabel(ylabel, fontsize=9)
         ax.set_xticks([1, 2])
         ax.set_xticklabels(
